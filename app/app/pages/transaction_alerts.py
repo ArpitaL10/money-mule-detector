@@ -1,50 +1,8 @@
 
-from pathlib import Path
-
 import pandas as pd
 import streamlit as st
 
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-TRANSACTION_FILE = (
-    PROJECT_ROOT
-    / "member_c_v2_refinement"
-    / "ml_edge_scores.parquet"
-)
-
-
-@st.cache_data(show_spinner="Loading actual transaction-level ML scores...")
-def load_actual_transactions():
-    if not TRANSACTION_FILE.exists():
-        raise FileNotFoundError(
-            f"Actual transaction file was not found: {TRANSACTION_FILE}"
-        )
-
-    df = pd.read_parquet(TRANSACTION_FILE)
-
-    required_columns = [
-        "Transaction_ID",
-        "Timestamp",
-        "From_Node",
-        "To_Node",
-        "Amount Paid",
-        "Payment Currency",
-        "Amount Received",
-        "Receiving Currency",
-        "Payment Format",
-        "ML_Risk_Score",
-    ]
-
-    missing = [col for col in required_columns if col not in df.columns]
-
-    if missing:
-        raise ValueError(f"Missing transaction columns: {missing}")
-
-    df["ML_Risk_Score"] = pd.to_numeric(
-        df["ML_Risk_Score"], errors="coerce"
-    )
-
-    return df.dropna(subset=["ML_Risk_Score"])
+from utils.data_loader import load_transactions
 
 
 def render():
@@ -54,8 +12,8 @@ def render():
     )
 
     try:
-        df = load_actual_transactions()
-    except (FileNotFoundError, ValueError) as exc:
+        df = load_transactions().dropna(subset=["ML_Risk_Score"])
+    except Exception as exc:
         st.error(str(exc))
         return
 

@@ -2,33 +2,7 @@
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from pathlib import Path
-
-from utils.data_loader import load_full_ml_accounts
-
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-TRANSACTION_FILE = (
-    PROJECT_ROOT
-    / "member_c_v2_refinement"
-    / "ml_edge_scores.parquet"
-)
-
-
-@st.cache_data(show_spinner="Loading full transaction history...")
-def load_actual_transactions():
-    if not TRANSACTION_FILE.exists():
-        raise FileNotFoundError(
-            f"Transaction dataset not found: {TRANSACTION_FILE}"
-        )
-
-    df = pd.read_parquet(TRANSACTION_FILE)
-
-    df["Timestamp"] = pd.to_datetime(
-        df["Timestamp"], errors="coerce"
-    )
-
-    return df
+from utils.data_loader import load_full_ml_accounts, load_transactions
 
 
 def render():
@@ -39,8 +13,8 @@ def render():
 
     try:
         accounts = load_full_ml_accounts()
-        transactions = load_actual_transactions()
-    except (FileNotFoundError, ValueError) as exc:
+        transactions = load_transactions()
+    except Exception as exc:
         st.error(str(exc))
         return
 
