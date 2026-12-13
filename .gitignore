@@ -1,0 +1,57 @@
+
+# Python environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+
+# Secrets and authentication
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+secrets.toml
+.streamlit/secrets.toml
+
+# Generated files
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+*.bak
+
+# Local datasets and generated outputs
+outputs/
+app/outputs/
+
+# Member C generated datasets and visualisations
+member_c_v2_refinement/*.parquet
+member_c_v2_refinement/*.csv
+member_c_v2_refinement/*.png
+
+# Temporary databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Google OAuth
+credentials.json
+token.json
+client_secret*.json
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Streamlit secrets
+.streamlit/secrets.toml

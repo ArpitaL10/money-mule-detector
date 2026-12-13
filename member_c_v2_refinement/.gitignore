@@ -1,0 +1,15 @@
+
+# Google Drive OAuth credentials and tokens
+credentials.json
+token.json
+client_secret*.json
+
+# Python virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Temporary integration database
+outputs/integration/edge_aggregation_temp.db
