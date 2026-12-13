@@ -8,3 +8,4 @@ google-auth-httplib2>=0.2
 google-auth-oauthlib>=1.0
 pyarrow>=14.0
 networkx>=3.0
+duckdb>=1.2,<2
