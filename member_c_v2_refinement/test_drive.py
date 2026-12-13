@@ -6,15 +6,22 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-# Read-only access to Google Drive
 SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-CREDENTIALS_FILE = BASE_DIR / "credentials.json"
-TOKEN_FILE = BASE_DIR / "token.json"
+# Project root: money_mule/
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Authentication files are stored locally in app/outputs/
+CREDENTIALS_FILE = PROJECT_ROOT / "credentials.json"
+TOKEN_FILE = PROJECT_ROOT / "token.json"
 
 
 def connect_to_drive():
+    if not CREDENTIALS_FILE.exists():
+        raise FileNotFoundError(
+            f"Google OAuth credentials not found: {CREDENTIALS_FILE}"
+        )
+
     credentials = None
 
     if TOKEN_FILE.exists():
@@ -31,50 +38,13 @@ def connect_to_drive():
         )
         credentials = flow.run_local_server(port=0)
 
-        TOKEN_FILE.write_text(credentials.to_json())
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TOKEN_FILE.write_text(credentials.to_json(), encoding="utf-8")
 
     return build("drive", "v3", credentials=credentials)
 
 
-def main():
-    if not CREDENTIALS_FILE.exists():
-        print("ERROR: credentials.json was not found.")
-        return
-
-    print("Connecting to Google Drive...")
-
-    service = connect_to_drive()
-
-    print("\nSearching for Money_Mule_Detector folder...")
-
-    results = service.files().list(
-        q="name = 'Money_Mule_Detector' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
-        pageSize=20,
-        fields="files(id, name, mimeType)"
-    ).execute()
-
-    folders = results.get("files", [])
-
-    if not folders:
-        print("Folder not found. Check its exact name in Google Drive.")
-        return
-
-    for folder in folders:
-        print(f"\nFound folder: {folder['name']}")
-        print("Folder ID:", folder["id"])
-
-        children = service.files().list(
-            q=f"'{folder['id']}' in parents and trashed = false",
-            pageSize=100,
-            fields="files(id, name, mimeType)"
-        ).execute()
-
-        print("\nFiles and folders inside:")
-        for item in children.get("files", []):
-            print("-", item["name"], "|", item["mimeType"])
-
-    print("\nGoogle Drive connection successful!")
-
-
 if __name__ == "__main__":
-    main()
+    print("Connecting to Google Drive...")
+    service = connect_to_drive()
+    print("Google Drive connection successful!")
