@@ -1,8 +1,6 @@
-
-import pandas as pd
 import streamlit as st
 
-from utils.data_loader import load_transactions
+from utils.transaction_queries import transaction_summary, search_transactions
 
 
 def render():
@@ -12,73 +10,55 @@ def render():
     )
 
     try:
-        df = load_transactions().dropna(subset=["ML_Risk_Score"])
+        summary = transaction_summary()
     except Exception as exc:
-        st.error(str(exc))
+        st.error("Could not prepare the transaction dataset.")
+        st.exception(exc)
         return
 
     st.info(
-        "This page uses the full transaction-level ML-scored dataset. "
+        "This page queries the full transaction-level ML-scored dataset on disk. "
         "ML risk scores are ranking scores, not calibrated probabilities "
         "or confirmation of criminal activity."
     )
 
-    # Summary
     st.subheader("Full Transaction Network Summary")
-
     c1, c2, c3, c4 = st.columns(4)
-
-    c1.metric("Transactions", f"{len(df):,}")
-    c2.metric("Unique Senders", f"{df['From_Node'].nunique():,}")
-    c3.metric("Unique Receivers", f"{df['To_Node'].nunique():,}")
-    c4.metric("Payment Formats", f"{df['Payment Format'].nunique():,}")
+    c1.metric("Transactions with ML score", f"{summary['total']:,}")
+    c2.metric("Unique Senders", f"{summary['unique_senders']:,}")
+    c3.metric("Unique Receivers", f"{summary['unique_receivers']:,}")
+    c4.metric("Payment Formats", f"{len(summary['formats']):,}")
 
     st.divider()
     st.subheader("Search, Filter and Sort")
 
     search_col, score_col = st.columns([1.25, 1])
-
     with search_col:
         search = st.text_input(
             "Search transaction, sender or receiver",
             placeholder="Transaction ID or account/node ID",
         )
-
     with score_col:
-        score_min = float(df["ML_Risk_Score"].min())
-        score_max = float(df["ML_Risk_Score"].max())
-
         score_range = st.slider(
             "ML risk ranking score range",
-            min_value=score_min,
-            max_value=score_max,
-            value=(score_min, score_max),
-            step=0.001,
+            min_value=float(summary["min_score"]),
+            max_value=float(summary["max_score"]),
+            value=(float(summary["min_score"]), float(summary["max_score"])),
+            step=max((float(summary["max_score"]) - float(summary["min_score"])) / 1000, 0.000001),
             format="%.3f",
         )
 
     filter_col, sort_col, direction_col = st.columns(3)
-
     with filter_col:
-        payment_formats = sorted(
-            df["Payment Format"].dropna().unique().tolist()
-        )
-
         selected_formats = st.multiselect(
             "Payment format",
-            options=payment_formats,
-            default=payment_formats,
+            options=summary["formats"],
+            default=summary["formats"],
         )
-
     with sort_col:
         sort_by = st.selectbox(
             "Sort by",
-            [
-                "ML_Risk_Score",
-                "Timestamp",
-                "Amount Paid",
-                "Amount Received",
-            ],
+            ["ML_Risk_Score", "Timestamp", "Amount Paid", "Amount Received"],
             format_func=lambda x: {
                 "ML_Risk_Score": "ML risk score",
                 "Timestamp": "Timestamp",
@@ -86,129 +66,87 @@ def render():
                 "Amount Received": "Amount received",
             }[x],
         )
-
     with direction_col:
         descending = st.selectbox(
             "Sort direction",
             ["Highest / newest first", "Lowest / oldest first"],
         ) == "Highest / newest first"
 
-    # Apply filters
-    filtered = df[
-        df["ML_Risk_Score"].between(
-            score_range[0], score_range[1], inclusive="both"
+    try:
+        matching_count, display = search_transactions(
+            score_range[0],
+            score_range[1],
+            selected_formats,
+            search,
+            sort_by,
+            descending,
+            limit=2000,
         )
-        & df["Payment Format"].isin(selected_formats)
-    ]
+    except Exception as exc:
+        st.error("The transaction query failed.")
+        st.exception(exc)
+        return
 
-    if search.strip():
-        term = search.strip()
+    st.caption(f"Matching transactions: {matching_count:,}")
 
-        mask = (
-            filtered["Transaction_ID"].astype(str).str.contains(
-                term, case=False, na=False
-            )
-            | filtered["From_Node"].astype(str).str.contains(
-                term, case=False, na=False
-            )
-            | filtered["To_Node"].astype(str).str.contains(
-                term, case=False, na=False
-            )
-        )
-
-        filtered = filtered[mask]
-
-    filtered = filtered.sort_values(
-        sort_by,
-        ascending=not descending,
-        na_position="last",
-    )
-
-    st.caption(
-        f"Matching transactions: {len(filtered):,}"
-    )
-
-    # Limit displayed rows to keep the dashboard responsive
-    display_limit = 2000
-    display_df = filtered.head(display_limit).copy()
-
-    display = display_df.rename(columns={
+    display = display.rename(columns={
         "Transaction_ID": "Transaction ID",
         "From_Node": "Sender",
         "To_Node": "Receiver",
         "ML_Risk_Score": "ML Risk Ranking Score",
     })
-
     display_columns = [
-        "Transaction ID",
-        "Timestamp",
-        "Sender",
-        "Receiver",
-        "Amount Paid",
-        "Payment Currency",
-        "Amount Received",
-        "Receiving Currency",
-        "Payment Format",
-        "ML Risk Ranking Score",
+        "Transaction ID", "Timestamp", "Sender", "Receiver",
+        "Amount Paid", "Payment Currency", "Amount Received",
+        "Receiving Currency", "Payment Format", "ML Risk Ranking Score",
     ]
-
     st.dataframe(
         display[display_columns],
         hide_index=True,
         width="stretch",
         column_config={
-            "ML Risk Ranking Score": st.column_config.NumberColumn(
-                format="%.6f"
-            ),
-            "Amount Paid": st.column_config.NumberColumn(
-                format="%.2f"
-            ),
-            "Amount Received": st.column_config.NumberColumn(
-                format="%.2f"
-            ),
+            "ML Risk Ranking Score": st.column_config.NumberColumn(format="%.6f"),
+            "Amount Paid": st.column_config.NumberColumn(format="%.2f"),
+            "Amount Received": st.column_config.NumberColumn(format="%.2f"),
         },
     )
+    if matching_count > 2000:
+        st.caption("Showing the first 2,000 matching records. Refine your filters to narrow the results.")
 
-    if len(filtered) > display_limit:
-        st.caption(
-            f"Showing the first {display_limit:,} matching records. "
-            "Refine your filters to narrow the results."
-        )
-
-    # Transaction inspection
     st.divider()
     st.subheader("Inspect a Transaction")
-
     transaction_id = st.text_input(
         "Enter an exact Transaction ID",
         placeholder="Paste a transaction ID from the table",
-    )
-
-    if transaction_id.strip():
-        matches = df[
-            df["Transaction_ID"].astype(str) == transaction_id.strip()
-        ]
-
-        if matches.empty:
-            st.warning("No transaction found with that ID.")
-        else:
-            row = matches.iloc[0]
-
-            details = {
-                "Transaction ID": str(row["Transaction_ID"]),
-                "Timestamp": str(row["Timestamp"]),
-                "Sender": str(row["From_Node"]),
-                "Receiver": str(row["To_Node"]),
-                "ML risk ranking score": f"{row['ML_Risk_Score']:.6f}",
-                "Amount paid": (
-                    f"{row['Amount Paid']:,.2f} "
-                    f"{row['Payment Currency']}"
-                ),
-                "Amount received": (
-                    f"{row['Amount Received']:,.2f} "
-                    f"{row['Receiving Currency']}"
-                ),
-                "Payment format": str(row["Payment Format"]),
-            }
-
-            st.json(details)
+    ).strip()
+    if transaction_id:
+        try:
+            _, matches = search_transactions(
+                float(summary["min_score"]),
+                float(summary["max_score"]),
+                summary["formats"],
+                transaction_id,
+                "Timestamp",
+                True,
+                limit=2000,
+            )
+            matches = matches[
+                matches["Transaction_ID"].astype(str) == transaction_id
+            ]
+            if matches.empty:
+                st.warning("No transaction found with that ID.")
+            else:
+                row = matches.iloc[0]
+                st.json({
+                    "Transaction ID": str(row["Transaction_ID"]),
+                    "Timestamp": str(row["Timestamp"]),
+                    "Sender": str(row["From_Node"]),
+                    "Receiver": str(row["To_Node"]),
+                    "ML risk ranking score": float(row["ML_Risk_Score"]),
+                    "Amount paid": f"{row['Amount Paid']:,.2f} {row['Payment Currency']}",
+                    "Amount received": f"{row['Amount Received']:,.2f} {row['Receiving Currency']}",
+                    "Payment format": str(row["Payment Format"]),
+                })
+        except Exception as exc:
+            st.error("Could not inspect this transaction.")
+            st.exception(exc)

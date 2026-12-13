@@ -1,50 +1,39 @@
-
-import pandas as pd
 import plotly.express as px
 import streamlit as st
-from utils.data_loader import load_full_ml_accounts, load_transactions
+
+from utils.data_loader import load_full_ml_accounts
+from utils.transaction_queries import account_transaction_summary
 
 
 def render():
     st.title("🔎 Account Investigation")
     st.caption(
-        "Investigate full-network ML account risk and actual transaction history."
+        "Investigate full-network ML account risk and transaction history."
     )
 
     try:
         accounts = load_full_ml_accounts()
-        transactions = load_transactions()
     except Exception as exc:
-        st.error(str(exc))
+        st.error("Could not load the account risk dataset.")
+        st.exception(exc)
         return
 
     st.info(
-        "Account risk statistics come from the full 515,088-account ML dataset. "
-        "Transaction history comes from the full transaction-level ML dataset. "
+        "Account risk statistics come from the full account-level ML dataset. "
+        "Transaction history is queried from the full transaction dataset on disk. "
         "ML_Account_Risk is a ranking score, not a calibrated probability."
     )
 
-    # Account selection
     st.subheader("Select Account")
-
     st.markdown("**Highest-ranked accounts**")
 
-    top_accounts = accounts.nlargest(
-        10, "ML_Account_Risk"
-    )[
+    top_accounts = accounts.nlargest(10, "ML_Account_Risk")[
         ["Node_ID", "ML_Account_Risk"]
-    ].copy()
-
-    top_accounts = top_accounts.rename(columns={
+    ].copy().rename(columns={
         "Node_ID": "Account ID",
         "ML_Account_Risk": "ML Risk Ranking Score",
     })
-
-    st.dataframe(
-        top_accounts,
-        hide_index=True,
-        width="stretch",
-    )
+    st.dataframe(top_accounts, hide_index=True, width="stretch")
 
     selected_id = st.text_input(
         "Enter an exact Account ID",
@@ -58,62 +47,39 @@ def render():
     account_matches = accounts[
         accounts["Node_ID"].astype(str) == selected_id
     ]
-
     if account_matches.empty:
         st.warning("Account ID not found in the account risk dataset.")
         return
 
     account = account_matches.iloc[0]
-
-    # Full-network account profile
     st.divider()
     st.subheader("Full-Network Account Risk Profile")
 
     c1, c2, c3, c4 = st.columns(4)
-
-    c1.metric(
-        "ML Account Risk",
-        f"{account['ML_Account_Risk']:.6f}",
-    )
-    c2.metric(
-        "Outgoing Transactions",
-        f"{int(account['outgoing_transactions']):,}",
-    )
-    c3.metric(
-        "Incoming Transactions",
-        f"{int(account['incoming_transactions']):,}",
-    )
+    c1.metric("ML Account Risk", f"{account['ML_Account_Risk']:.6f}")
+    c2.metric("Outgoing Transactions", f"{int(account['outgoing_transactions']):,}")
+    c3.metric("Incoming Transactions", f"{int(account['incoming_transactions']):,}")
     c4.metric(
         "Total Account Transactions",
         f"{int(account['outgoing_transactions'] + account['incoming_transactions']):,}",
     )
 
-    risk_data = pd.DataFrame({
-        "Risk Measure": [
-            "Maximum outgoing risk",
-            "Mean outgoing risk",
-            "Maximum incoming risk",
-            "Mean incoming risk",
-        ],
-        "Score": [
-            account["max_outgoing_risk"],
-            account["mean_outgoing_risk"],
-            account["max_incoming_risk"],
-            account["mean_incoming_risk"],
-        ],
-    }).dropna(subset=["Score"])
-
+    risk_data = [
+        ("Maximum outgoing risk", account["max_outgoing_risk"]),
+        ("Mean outgoing risk", account["mean_outgoing_risk"]),
+        ("Maximum incoming risk", account["max_incoming_risk"]),
+        ("Mean incoming risk", account["mean_incoming_risk"]),
+    ]
+    import pandas as pd
+    risk_df = pd.DataFrame(risk_data, columns=["Risk Measure", "Score"]).dropna()
     st.markdown("**Directional ML risk scores**")
-
-    if not risk_data.empty:
-        fig_risk = px.bar(
-            risk_data,
-            x="Risk Measure",
-            y="Score",
+    if not risk_df.empty:
+        fig = px.bar(
+            risk_df, x="Risk Measure", y="Score",
             title="Outgoing and Incoming Risk Measures",
             range_y=[0, 1],
         )
-        st.plotly_chart(fig_risk, width="stretch")
+        st.plotly_chart(fig, width="stretch")
     else:
         st.warning("No directional risk scores are available.")
 
@@ -122,156 +88,73 @@ def render():
         "Missing directional scores are preserved rather than replaced with zero."
     )
 
-    # Full transaction history
     st.divider()
     st.subheader("Full Transaction History")
-
-    outgoing = transactions[
-        transactions["From_Node"].astype(str) == selected_id
-    ].copy()
-
-    incoming = transactions[
-        transactions["To_Node"].astype(str) == selected_id
-    ].copy()
-
-    linked = pd.concat(
-        [
-            outgoing.assign(Direction="Outgoing"),
-            incoming.assign(Direction="Incoming"),
-        ],
-        ignore_index=True,
-    )
-
-    linked = linked.drop_duplicates(
-        subset=["Transaction_ID"]
-    )
+    try:
+        outgoing_count, incoming_count, out_amounts, in_amounts, history = (
+            account_transaction_summary(selected_id)
+        )
+    except Exception as exc:
+        st.error("Could not query this account's transaction history.")
+        st.exception(exc)
+        return
 
     c1, c2, c3 = st.columns(3)
-
-    c1.metric("Outgoing Records", f"{len(outgoing):,}")
-    c2.metric("Incoming Records", f"{len(incoming):,}")
-    c3.metric("Unique Linked Records", f"{len(linked):,}")
-
-    # Currency totals remain separate
-    out_amounts = (
-        outgoing.groupby("Payment Currency", dropna=False)["Amount Paid"]
-        .agg(["count", "sum"])
-        .reset_index()
-        .rename(columns={
-            "Payment Currency": "Currency",
-            "count": "Transactions",
-            "sum": "Amount Paid",
-        })
-    )
-
-    in_amounts = (
-        incoming.groupby("Receiving Currency", dropna=False)["Amount Received"]
-        .agg(["count", "sum"])
-        .reset_index()
-        .rename(columns={
-            "Receiving Currency": "Currency",
-            "count": "Transactions",
-            "sum": "Amount Received",
-        })
-    )
+    c1.metric("Outgoing Records", f"{outgoing_count:,}")
+    c2.metric("Incoming Records", f"{incoming_count:,}")
+    c3.metric("Unique Linked Records", f"{outgoing_count + incoming_count:,}")
 
     left, right = st.columns(2)
-
     with left:
         st.markdown("**Outgoing amounts by payment currency**")
-        st.dataframe(
-            out_amounts,
-            hide_index=True,
-            width="stretch",
-        )
-
+        st.dataframe(out_amounts, hide_index=True, width="stretch")
     with right:
         st.markdown("**Incoming amounts by receiving currency**")
-        st.dataframe(
-            in_amounts,
-            hide_index=True,
-            width="stretch",
-        )
+        st.dataframe(in_amounts, hide_index=True, width="stretch")
 
-    # Transaction activity
-    if not linked.empty:
-        st.subheader("Incoming and Outgoing Transaction Activity")
+    if history.empty:
+        st.warning("No matching transactions found for this account.")
+        return
 
-        activity = pd.DataFrame({
-            "Direction": ["Incoming", "Outgoing"],
-            "Transactions": [len(incoming), len(outgoing)],
-        })
+    st.subheader("Transaction History")
+    history = history.rename(columns={
+        "Transaction_ID": "Transaction ID",
+        "From_Node": "Sender",
+        "To_Node": "Receiver",
+        "ML_Risk_Score": "ML Risk Ranking Score",
+    })
+    columns = [
+        "Transaction ID", "Timestamp", "Direction", "Sender", "Receiver",
+        "Amount Paid", "Payment Currency", "Amount Received",
+        "Receiving Currency", "Payment Format", "ML Risk Ranking Score",
+    ]
+    st.dataframe(
+        history[columns],
+        hide_index=True,
+        width="stretch",
+    )
+    st.caption(
+        "Showing up to 2,000 latest linked transactions. Currency totals are "
+        "kept separate and are not combined across currencies."
+    )
 
-        fig = px.bar(
-            activity,
-            x="Direction",
-            y="Transactions",
-            title="Account Transaction Activity",
+    st.subheader("Transaction Activity Over Time")
+    history["Timestamp"] = pd.to_datetime(history["Timestamp"], errors="coerce", utc=True)
+    daily = (
+        history.dropna(subset=["Timestamp"])
+        .assign(Date=lambda x: x["Timestamp"].dt.date)
+        .groupby(["Date", "Direction"])
+        .size()
+        .reset_index(name="Transactions")
+    )
+    if not daily.empty:
+        fig = px.line(
+            daily, x="Date", y="Transactions", color="Direction",
+            markers=True, title="Daily Activity (latest 2,000 linked transactions)",
         )
         st.plotly_chart(fig, width="stretch")
 
-        st.subheader("Transaction History")
-
-        history = linked[
-            [
-                "Transaction_ID",
-                "Timestamp",
-                "Direction",
-                "From_Node",
-                "To_Node",
-                "Amount Paid",
-                "Payment Currency",
-                "Amount Received",
-                "Receiving Currency",
-                "Payment Format",
-                "ML_Risk_Score",
-            ]
-        ].sort_values(
-            "Timestamp", ascending=False
-        ).rename(columns={
-            "Transaction_ID": "Transaction ID",
-            "From_Node": "Sender",
-            "To_Node": "Receiver",
-            "ML_Risk_Score": "ML Risk Ranking Score",
-        })
-
-        st.dataframe(
-            history.head(2000),
-            hide_index=True,
-            width="stretch",
-        )
-
-        if len(history) > 2000:
-            st.caption(
-                "Showing the latest 2,000 linked transactions. "
-                f"Total matching transactions: {len(history):,}."
-            )
-
-        st.subheader("Transaction Activity Over Time")
-
-        daily = (
-            linked.dropna(subset=["Timestamp"])
-            .assign(Date=lambda x: x["Timestamp"].dt.date)
-            .groupby(["Date", "Direction"])
-            .size()
-            .reset_index(name="Transactions")
-        )
-
-        if not daily.empty:
-            fig2 = px.line(
-                daily,
-                x="Date",
-                y="Transactions",
-                color="Direction",
-                markers=True,
-                title="Daily Account Transaction Activity",
-            )
-            st.plotly_chart(fig2, width="stretch")
-
-    else:
-        st.warning("No matching transactions found for this account.")
-
     st.caption(
-        "Account ML risk scores and transaction ML risk scores are separate "
-        "ranking measures. Currency totals are not combined across currencies."
+        "Account ML risk scores and transaction ML risk scores are separate ranking "
+        "measures. Currency totals are not combined across currencies."
     )
